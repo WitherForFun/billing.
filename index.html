@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PlayStation Rental Billing (8x PS3 + 2x PS4)</title>
+    <link rel="stylesheet" href="/Second/style.css">
+</head>
+<body>
+
+    <header class="topbar">
+        <h1>PS3 &amp; PS4 Rental Billing (10 Consoles)</h1>
+        <div class="global-controls">
+            <label for="ps3DefaultRate">PS3 Rate:</label>
+            <input type="number" id="ps3DefaultRate" value="5000" min="0" step="500">
+
+            <label for="ps4DefaultRate">PS4 Rate:</label>
+            <input type="number" id="ps4DefaultRate" value="7000" min="0" step="500">
+
+            <label for="alarmAutoStopSec">Auto-Stop (sec):</label>
+            <input type="number" id="alarmAutoStopSec" value="10" min="1" max="300">
+
+            <button type="button" id="addPs3Btn" class="btn-ps3">+ Add PS3</button>
+            <button type="button" id="addPs4Btn" class="btn-ps4">+ Add PS4</button>
+        </div>
+    </header>
+
+    <main id="stationsGrid" class="stations-grid"></main>
+
+    <!-- Replace "alarm.mp3" with your own sound file path or URL -->
+    <audio id="alarmTemplate" src="alarm.mp3" preload="auto"></audio>
+
+    <section class="history-panel">
+        <div class="history-header">
+            <h2>Session History</h2>
+            <button type="button" id="clearHistoryBtn" class="btn-reset">Clear History</button>
+        </div>
+        <div class="history-table-wrap">
+            <table class="history-table">
+                <thead>
+                    <tr>
+                        <th>Time Logged</th>
+                        <th>Station</th>
+                        <th>Event</th>
+                        <th>Duration</th>
+                        <th>Bill</th>
+                    </tr>
+                </thead>
+                <tbody id="historyBody"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <script src="/Second/script.js"></script>
+</body>
+</html>
