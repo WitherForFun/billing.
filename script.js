@@ -1,4 +1,5 @@
 const STORAGE_KEY = "ps_rental_billing_state_v4";
+const AUTO_RESET_NEGATIVE_SECONDS = -12;
 
 const stationsGrid = document.getElementById("stationsGrid");
 const ps3DefaultRateInput = document.getElementById("ps3DefaultRate");
@@ -8,17 +9,39 @@ const addPs3Btn = document.getElementById("addPs3Btn");
 const addPs4Btn = document.getElementById("addPs4Btn");
 const alarmTemplateSrc = document.getElementById("alarmTemplate").getAttribute("src");
 
+const historyBody = document.getElementById("historyBody");
+const clearHistoryBtn = document.getElementById("clearHistoryBtn");
+
 const stations = new Map();
 let stationCounter = 0;
 let ps3Count = 0;
 let ps4Count = 0;
 let isInitializing = false;
+let sessionHistory = [];
 
 function getDefaultRateForConsole(consoleType) {
     if (consoleType === "PS4") {
         return parseFloat(ps4DefaultRateInput.value) || 0;
     }
     return parseFloat(ps3DefaultRateInput.value) || 0;
+}
+
+function formatSignedHMS(sec) {
+    const num = Number.isFinite(sec) ? Math.trunc(sec) : 0;
+    const sign = num < 0 ? "-" : "";
+    const absSec = Math.abs(num);
+    const hrs = Math.floor(absSec / 3600);
+    const mins = Math.floor((absSec % 3600) / 60);
+    const secs = absSec % 60;
+    return sign + [hrs, mins, secs].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+function formatSecondsHMS(sec) {
+    const safeSec = Math.max(0, Math.floor(sec));
+    const hrs = Math.floor(safeSec / 3600);
+    const mins = Math.floor((safeSec % 3600) / 60);
+    const secs = safeSec % 60;
+    return [hrs, mins, secs].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
 function saveState() {
@@ -39,11 +62,10 @@ function saveState() {
             initialCountdownSeconds: state.initialCountdownSeconds,
             isRunning: state.isRunning,
             isTimeUp: state.isTimeUp,
+            alarmTriggered: state.alarmTriggered,
             lastTickTimestamp: state.isRunning ? Date.now() : null
         });
     });
-
-    if (stationList.length === 0) return;
 
     const payload = {
         stationCounter,
@@ -52,7 +74,8 @@ function saveState() {
         ps3DefaultRate: parseFloat(ps3DefaultRateInput.value) || 5000,
         ps4DefaultRate: parseFloat(ps4DefaultRateInput.value) || 7000,
         alarmAutoStopSec: parseInt(alarmAutoStopInput.value, 10) || 10,
-        stations: stationList
+        stations: stationList,
+        sessionHistory
     };
 
     try {
@@ -85,6 +108,7 @@ function createStation(consoleType = "PS3", savedData = null) {
 
     const audio = new Audio(alarmTemplateSrc);
     audio.preload = "auto";
+    audio.loop = true;
 
     const card = document.createElement("section");
     card.className = `station-card ${normalizedType === "PS4" ? "ps4-card" : "ps3-card"}`;
@@ -172,6 +196,7 @@ function createStation(consoleType = "PS3", savedData = null) {
         initialCountdownSeconds: savedData ? savedData.initialCountdownSeconds : 3600,
         isRunning: false,
         isTimeUp: savedData ? Boolean(savedData.isTimeUp) : false,
+        alarmTriggered: savedData ? Boolean(savedData.alarmTriggered) : false,
         elements: {
             badge: card.querySelector(".console-badge"),
             nameInput: card.querySelector(".station-name"),
@@ -207,25 +232,43 @@ function restoreStationProgress(state, savedData) {
         const elapsedSec = Math.max(0, Math.floor((Date.now() - savedData.lastTickTimestamp) / 1000));
 
         if (mode === "countdown") {
-            state.totalSeconds = Math.max(0, savedData.totalSeconds - elapsedSec);
-            updateReadout(state);
+            const wasPositive = savedData.totalSeconds > 0;
+            state.totalSeconds = savedData.totalSeconds - elapsedSec;
+
+            if (state.totalSeconds <= AUTO_RESET_NEGATIVE_SECONDS) {
+                state.totalSeconds = AUTO_RESET_NEGATIVE_SECONDS;
+                updateReadout(state);
+                recordHistory(state, "Auto-Reset (-10s)");
+                resetStation(state, false);
+                return;
+            }
 
             if (state.totalSeconds <= 0) {
-                state.isRunning = false;
                 state.isTimeUp = true;
-                setStatus(state, "TIME'S UP!", true);
+                setStatus(state, "TIME'S UP! (Overtime)", true);
+                if (wasPositive && !state.alarmTriggered) {
+                    state.alarmTriggered = true;
+                    recordHistory(state, "Time Out");
+                }
                 triggerStationAlarm(state);
             } else {
-                startStation(state, true);
+                setStatus(state, "Playing", false);
             }
+
+            updateReadout(state);
+            startStation(state, true);
         } else {
             state.totalSeconds = savedData.totalSeconds + elapsedSec;
             updateReadout(state);
             startStation(state, true);
         }
-    } else if (savedData.isTimeUp) {
-        setStatus(state, "TIME'S UP!", true);
+    } else if (state.totalSeconds < 0 || savedData.isTimeUp) {
+        state.isTimeUp = true;
+        setStatus(state, state.totalSeconds < 0 ? "TIME'S UP! (Overtime)" : "TIME'S UP!", true);
         updateReadout(state);
+        if (state.alarmTriggered) {
+            triggerStationAlarm(state);
+        }
     } else if (
         (mode === "countdown" && state.totalSeconds !== state.initialCountdownSeconds) ||
         (mode === "open" && state.totalSeconds > 0)
@@ -262,7 +305,7 @@ function bindStationEvents(state) {
     elements.modeSelect.addEventListener("change", () => {
         const isCountdown = elements.modeSelect.value === "countdown";
         elements.durationBox.style.display = isCountdown ? "flex" : "none";
-        resetStation(state);
+        resetStation(state, false);
     });
 
     const onDurationEdit = () => {
@@ -285,7 +328,7 @@ function bindStationEvents(state) {
 
     card.querySelector(".btn-start").addEventListener("click", () => startStation(state));
     card.querySelector(".btn-pause").addEventListener("click", () => pauseStation(state));
-    card.querySelector(".btn-reset").addEventListener("click", () => resetStation(state));
+    card.querySelector(".btn-reset").addEventListener("click", () => resetStation(state, true));
     card.querySelector(".btn-stop-alarm").addEventListener("click", () => stopStationAlarm(state));
 
     card.querySelector(".btn-remove").addEventListener("click", () => {
@@ -312,6 +355,7 @@ function syncFromInputs(state) {
         state.totalSeconds = 0;
         state.initialCountdownSeconds = 0;
     }
+    state.alarmTriggered = false;
     updateReadout(state);
 }
 
@@ -331,9 +375,15 @@ function addSeconds(state, secsToAdd) {
     } else {
         state.totalSeconds += secsToAdd;
         state.initialCountdownSeconds += secsToAdd;
-        state.isTimeUp = false;
-        if (!state.isRunning) {
-            setStatus(state, "Paused", false);
+        if (state.totalSeconds > 0) {
+            state.isTimeUp = false;
+            state.alarmTriggered = false;
+            stopStationAlarm(state);
+            if (state.isRunning) {
+                setStatus(state, "Playing", false);
+            } else {
+                setStatus(state, "Paused", false);
+            }
         }
         updateReadout(state);
     }
@@ -344,7 +394,7 @@ function startStation(state, isResumingFromRefresh = false) {
     if (state.isRunning) return;
 
     const mode = state.elements.modeSelect.value;
-    if (mode === "countdown" && state.totalSeconds <= 0) {
+    if (mode === "countdown" && state.totalSeconds === 0 && !state.isTimeUp) {
         syncFromInputs(state);
         if (state.totalSeconds <= 0) {
             if (!isResumingFromRefresh) {
@@ -354,27 +404,45 @@ function startStation(state, isResumingFromRefresh = false) {
         }
     }
 
-    stopStationAlarm(state);
+    if (state.totalSeconds > 0) {
+        stopStationAlarm(state);
+        state.isTimeUp = false;
+        state.alarmTriggered = false;
+        setStatus(state, "Playing", false);
+    } else {
+        setStatus(state, "TIME'S UP! (Overtime)", true);
+        triggerStationAlarm(state);
+    }
+
     state.isRunning = true;
-    state.isTimeUp = false;
-    setStatus(state, "Playing", false);
     saveState();
 
     state.intervalId = setInterval(() => {
         if (mode === "countdown") {
-            if (state.totalSeconds > 0) {
-                state.totalSeconds -= 1;
+            state.totalSeconds -= 1;
+
+            if (state.totalSeconds <= AUTO_RESET_NEGATIVE_SECONDS) {
                 updateReadout(state);
-                saveState();
+                recordHistory(state, "Auto-Reset (-10s)");
+                resetStation(state, false);
+                return;
             }
-            if (state.totalSeconds <= 0) {
-                stopStationInterval(state);
-                state.isRunning = false;
+
+            if (state.totalSeconds <= 0 && !state.alarmTriggered) {
+                state.alarmTriggered = true;
                 state.isTimeUp = true;
-                setStatus(state, "TIME'S UP!", true);
+                setStatus(state, "TIME'S UP! (Overtime)", true);
                 triggerStationAlarm(state);
-                saveState();
+                recordHistory(state, "Time Out");
+            } else if (state.totalSeconds < 0) {
+                setStatus(state, "TIME'S UP! (Overtime)", true);
+                if (state.audio.paused) {
+                    triggerStationAlarm(state);
+                }
             }
+
+            updateReadout(state);
+            saveState();
         } else {
             state.totalSeconds += 1;
             updateReadout(state);
@@ -387,15 +455,28 @@ function pauseStation(state) {
     if (!state.isRunning) return;
     stopStationInterval(state);
     state.isRunning = false;
-    setStatus(state, "Paused", false);
+    setStatus(state, state.totalSeconds < 0 ? "Paused (Overtime)" : "Paused", state.totalSeconds < 0);
+    recordHistory(state, state.totalSeconds < 0 ? "Paused (Overtime)" : "Paused");
     saveState();
 }
 
-function resetStation(state) {
+function resetStation(state, shouldLogHistory = true) {
+    const hadActivity =
+        state.isRunning ||
+        state.isTimeUp ||
+        state.totalSeconds < 0 ||
+        (state.elements.modeSelect.value === "countdown" && state.totalSeconds !== state.initialCountdownSeconds) ||
+        (state.elements.modeSelect.value === "open" && state.totalSeconds > 0);
+
+    if (shouldLogHistory && hadActivity) {
+        recordHistory(state, state.totalSeconds < 0 ? "Finished (With Overtime)" : "Finished / Reset");
+    }
+
     stopStationInterval(state);
     stopStationAlarm(state);
     state.isRunning = false;
     state.isTimeUp = false;
+    state.alarmTriggered = false;
     setStatus(state, "Ready", false);
     syncFromInputs(state);
     saveState();
@@ -409,17 +490,18 @@ function stopStationInterval(state) {
 }
 
 function triggerStationAlarm(state) {
-    stopStationAlarm(state);
+    if (state.alarmTimeoutId !== null) {
+        clearTimeout(state.alarmTimeoutId);
+        state.alarmTimeoutId = null;
+    }
 
-    const autoStopSec = Math.max(1, parseFloat(alarmAutoStopInput.value) || 10);
-    state.audio.currentTime = 0;
-    state.audio.play().catch((err) => {
-        console.log(`Audio playback blocked/failed for ${state.id}:`, err);
-    });
-
-    state.alarmTimeoutId = setTimeout(() => {
-        stopStationAlarm(state);
-    }, autoStopSec * 1000);
+    state.audio.loop = true;
+    if (state.audio.paused) {
+        state.audio.currentTime = 0;
+        state.audio.play().catch((err) => {
+            console.log(`Audio playback blocked/failed for ${state.id}:`, err);
+        });
+    }
 }
 
 function stopStationAlarm(state) {
@@ -427,6 +509,7 @@ function stopStationAlarm(state) {
         clearTimeout(state.alarmTimeoutId);
         state.alarmTimeoutId = null;
     }
+    state.audio.loop = false;
     state.audio.pause();
     state.audio.currentTime = 0;
     state.card.classList.remove("time-up");
@@ -439,17 +522,14 @@ function setStatus(state, text, isAlert) {
 }
 
 function updateReadout(state) {
-    const hrs = Math.floor(state.totalSeconds / 3600);
-    const mins = Math.floor((state.totalSeconds % 3600) / 60);
-    const secs = state.totalSeconds % 60;
-
-    state.elements.timeDisplay.textContent = [hrs, mins, secs]
-        .map((n) => String(n).padStart(2, "0"))
-        .join(":");
+    state.elements.timeDisplay.textContent = formatSignedHMS(state.totalSeconds);
 
     const rate = parseFloat(state.elements.rateInput.value) || 0;
     const mode = state.elements.modeSelect.value;
-    const billableSeconds = mode === "countdown" ? state.initialCountdownSeconds : state.totalSeconds;
+    const billableSeconds =
+        mode === "countdown"
+            ? Math.max(0, state.initialCountdownSeconds)
+            : Math.max(0, state.totalSeconds);
     const cost = Math.round((billableSeconds / 3600) * rate);
 
     state.elements.billDisplay.textContent = cost.toLocaleString();
@@ -489,7 +569,7 @@ function initApp() {
     if (raw) {
         try {
             const saved = JSON.parse(raw);
-            if (saved && Array.isArray(saved.stations) && saved.stations.length >= 10) {
+            if (saved && Array.isArray(saved.stations) && saved.stations.length >= 1) {
                 isInitializing = true;
                 stationCounter = saved.stationCounter || 0;
                 ps3Count = saved.ps3Count || 0;
@@ -497,9 +577,11 @@ function initApp() {
                 ps3DefaultRateInput.value = saved.ps3DefaultRate ?? 5000;
                 ps4DefaultRateInput.value = saved.ps4DefaultRate ?? 7000;
                 alarmAutoStopInput.value = saved.alarmAutoStopSec ?? 10;
+                sessionHistory = Array.isArray(saved.sessionHistory) ? saved.sessionHistory : [];
 
                 saved.stations.forEach((st) => createStation(st.consoleType, st));
                 isInitializing = false;
+                renderHistory();
                 saveState();
                 return;
             }
@@ -509,32 +591,31 @@ function initApp() {
     }
 
     createDefaultStations();
-}
-
-const historyBody = document.getElementById("historyBody");
-const clearHistoryBtn = document.getElementById("clearHistoryBtn");
-let sessionHistory = [];
-
-function formatSecondsHMS(sec) {
-    const safeSec = Math.max(0, Math.floor(sec));
-    const hrs = Math.floor(safeSec / 3600);
-    const mins = Math.floor((safeSec % 3600) / 60);
-    const secs = safeSec % 60;
-    return [hrs, mins, secs].map((n) => String(n).padStart(2, "0")).join(":");
+    renderHistory();
 }
 
 function recordHistory(state, eventLabel) {
     const stationName = state.elements.nameInput.value || state.id;
     const rate = parseFloat(state.elements.rateInput.value) || 0;
     const mode = state.elements.modeSelect.value;
-    const billableSeconds = mode === "countdown" ? state.initialCountdownSeconds : state.totalSeconds;
+    const overtimeSec = state.totalSeconds < 0 ? Math.abs(state.totalSeconds) : 0;
+
+    const billableSeconds =
+        mode === "countdown"
+            ? Math.max(0, state.initialCountdownSeconds)
+            : Math.max(0, state.totalSeconds);
     const bill = Math.round((billableSeconds / 3600) * rate).toLocaleString();
+
+    const durationText =
+        overtimeSec > 0
+            ? `${formatSignedHMS(state.totalSeconds)} (Overtime: ${formatSecondsHMS(overtimeSec)})`
+            : formatSignedHMS(state.totalSeconds);
 
     sessionHistory.unshift({
         loggedAt: new Date().toLocaleString(),
         stationName,
         eventLabel,
-        duration: formatSecondsHMS(state.totalSeconds),
+        duration: durationText,
         bill
     });
 
@@ -573,10 +654,10 @@ if (clearHistoryBtn) {
 
 if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch((err) => {
-        console.error("Service worker registration failed:", err);
-      });
+        navigator.serviceWorker.register("./sw.js").catch((err) => {
+            console.error("Service worker registration failed:", err);
+        });
     });
-  }
+}
 
 initApp();
