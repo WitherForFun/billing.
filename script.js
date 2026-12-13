@@ -1,4 +1,4 @@
-const STORAGE_KEY = "ps_rental_billing_state_v4";
+const STORAGE_KEY = "ps_rental_billing_state_v5";
 const AUTO_RESET_NEGATIVE_SECONDS = -12;
 
 const stationsGrid = document.getElementById("stationsGrid");
@@ -85,7 +85,7 @@ function saveState() {
     }
 }
 
-function createStation(consoleType = "PS3", savedData = null) {
+function createStation(consoleType = "PS3", savedData = null, customName = null) {
     let id, normalizedType, name, initialRate;
 
     if (savedData) {
@@ -102,7 +102,9 @@ function createStation(consoleType = "PS3", savedData = null) {
             ps4Count += 1;
         }
         id = `station-${stationCounter}`;
-        name = normalizedType === "PS3" ? `PS3 #${ps3Count}` : `PS4 #${ps4Count}`;
+        name =
+            customName ||
+            (normalizedType === "PS3" ? `PS3 #${ps3Count}` : `PS4 #${ps4Count}`);
         initialRate = getDefaultRateForConsole(normalizedType);
     }
 
@@ -238,7 +240,6 @@ function restoreStationProgress(state, savedData) {
             if (state.totalSeconds <= AUTO_RESET_NEGATIVE_SECONDS) {
                 state.totalSeconds = AUTO_RESET_NEGATIVE_SECONDS;
                 updateReadout(state);
-                recordHistory(state, "Auto-Reset (-10s)");
                 resetStation(state, false);
                 return;
             }
@@ -423,7 +424,7 @@ function startStation(state, isResumingFromRefresh = false) {
 
             if (state.totalSeconds <= AUTO_RESET_NEGATIVE_SECONDS) {
                 updateReadout(state);
-                recordHistory(state, "Auto-Reset (-10s)");
+                recordHistory(state, "Auto-Reset (-12s)");
                 resetStation(state, false);
                 return;
             }
@@ -456,7 +457,9 @@ function pauseStation(state) {
     stopStationInterval(state);
     state.isRunning = false;
     setStatus(state, state.totalSeconds < 0 ? "Paused (Overtime)" : "Paused", state.totalSeconds < 0);
-    recordHistory(state, state.totalSeconds < 0 ? "Paused (Overtime)" : "Paused");
+    recordHistory(state, state.totalSeconds < 0 ? "Paused (Overtime)" : "Paused", {
+        includeRemainingOnPause: true
+    });
     saveState();
 }
 
@@ -543,12 +546,16 @@ function createDefaultStations() {
     ps3Count = 0;
     ps4Count = 0;
 
-    for (let i = 0; i < 8; i += 1) {
-        createStation("PS3");
-    }
+    // 1st and 2nd: PS4
     for (let i = 0; i < 2; i += 1) {
         createStation("PS4");
     }
+
+    // 3rd to 10th: PS3
+    for (let i = 0; i < 8; i += 1) {
+        createStation("PS3", null, `PS3 #${i + 3}`);
+    }
+
     isInitializing = false;
     saveState();
 }
@@ -564,6 +571,7 @@ function initApp() {
     localStorage.removeItem("ps_rental_billing_state_v1");
     localStorage.removeItem("ps_rental_billing_state_v2");
     localStorage.removeItem("ps_rental_billing_state_v3");
+    localStorage.removeItem("ps_rental_billing_state_v4");
 
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -594,28 +602,36 @@ function initApp() {
     renderHistory();
 }
 
-function recordHistory(state, eventLabel) {
+function recordHistory(state, eventLabel, options = {}) {
     const stationName = state.elements.nameInput.value || state.id;
     const rate = parseFloat(state.elements.rateInput.value) || 0;
     const mode = state.elements.modeSelect.value;
     const overtimeSec = state.totalSeconds < 0 ? Math.abs(state.totalSeconds) : 0;
 
-    const billableSeconds =
+    const setDurationSec =
         mode === "countdown"
             ? Math.max(0, state.initialCountdownSeconds)
             : Math.max(0, state.totalSeconds);
-    const bill = Math.round((billableSeconds / 3600) * rate).toLocaleString();
+
+    const bill = Math.round((setDurationSec / 3600) * rate).toLocaleString();
+    const baseDurationText = formatSecondsHMS(setDurationSec);
 
     const durationText =
         overtimeSec > 0
-            ? `${formatSignedHMS(state.totalSeconds)} (Overtime: ${formatSecondsHMS(overtimeSec)})`
-            : formatSignedHMS(state.totalSeconds);
+            ? `${baseDurationText} (Overtime: ${formatSecondsHMS(overtimeSec)})`
+            : baseDurationText;
+
+    const remainingText =
+        options.includeRemainingOnPause && mode === "countdown"
+            ? formatSignedHMS(state.totalSeconds)
+            : "-";
 
     sessionHistory.unshift({
         loggedAt: new Date().toLocaleString(),
         stationName,
         eventLabel,
         duration: durationText,
+        remaining: remainingText,
         bill
     });
 
@@ -637,6 +653,7 @@ function renderHistory() {
                 <td>${row.stationName}</td>
                 <td>${row.eventLabel}</td>
                 <td>${row.duration}</td>
+                <td>${row.remaining || "-"}</td>
                 <td>${row.bill}</td>
             </tr>
         `
