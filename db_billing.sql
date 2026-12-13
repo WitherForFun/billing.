@@ -1,0 +1,1 @@
+php -r '$db = new PDO("sqlite:billing.db"); $db->exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE, password_hash TEXT)"); $stmt = $db->prepare("INSERT OR IGNORE INTO users (username, password_hash) VALUES (?, ?)"); $stmt->execute(["admin", password_hash("1234", PASSWORD_DEFAULT)]);'
