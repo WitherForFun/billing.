@@ -18,6 +18,7 @@ let ps3Count = 0;
 let ps4Count = 0;
 let isInitializing = false;
 let sessionHistory = [];
+let incomeHistory = [];
 
 function getDefaultRateForConsole(consoleType) {
     if (consoleType === "PS4") {
@@ -42,6 +43,38 @@ function formatSecondsHMS(sec) {
     const mins = Math.floor((safeSec % 3600) / 60);
     const secs = safeSec % 60;
     return [hrs, mins, secs].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+function formatRupiah(amount) {
+    const num = Number.isFinite(amount) ? Math.round(amount) : 0;
+    return `Rp ${num.toLocaleString("id-ID")}`;
+}
+
+function formatBillDisplay(billValue) {
+    if (typeof billValue === "number") {
+        return formatRupiah(billValue);
+    }
+    const text = String(billValue || "0").trim();
+    if (/^rp\b/i.test(text)) {
+        return text;
+    }
+    const digitsOnly = text.replace(/[^0-9-]/g, "");
+    const parsed = parseInt(digitsOnly, 10);
+    return Number.isFinite(parsed) ? formatRupiah(parsed) : `Rp ${text}`;
+}
+
+function syncCardBorderState(state) {
+    const isOvertimeOrTimeUp = state.totalSeconds < 0 || state.isTimeUp;
+    const isPaused =
+        !state.isRunning &&
+        !isOvertimeOrTimeUp &&
+        ((state.elements.modeSelect.value === "countdown" &&
+            state.totalSeconds !== state.initialCountdownSeconds) ||
+            (state.elements.modeSelect.value === "open" && state.totalSeconds > 0));
+
+    state.card.classList.toggle("is-running", Boolean(state.isRunning && !isOvertimeOrTimeUp));
+    state.card.classList.toggle("is-paused", Boolean(isPaused));
+    state.card.classList.toggle("time-up", Boolean(isOvertimeOrTimeUp));
 }
 
 function saveState() {
@@ -75,7 +108,8 @@ function saveState() {
         ps4DefaultRate: parseFloat(ps4DefaultRateInput.value) || 7000,
         alarmAutoStopSec: parseInt(alarmAutoStopInput.value, 10) || 10,
         stations: stationList,
-        sessionHistory
+        sessionHistory,
+        incomeHistory
     };
 
     try {
@@ -176,7 +210,7 @@ function createStation(consoleType = "PS3", savedData = null, customName = null)
             </div>
             <div class="readout-line">
                 <span>Bill</span>
-                <span class="bill-display">${initialRate.toLocaleString()}</span>
+                <span class="bill-display">${formatRupiah(initialRate)}</span>
             </div>
         </div>
 
@@ -223,6 +257,7 @@ function createStation(consoleType = "PS3", savedData = null, customName = null)
         restoreStationProgress(state, savedData);
     } else {
         syncFromInputs(state);
+        syncCardBorderState(state);
         saveState();
     }
 }
@@ -280,6 +315,8 @@ function restoreStationProgress(state, savedData) {
         setStatus(state, "Ready", false);
         updateReadout(state);
     }
+
+    syncCardBorderState(state);
 }
 
 function bindStationEvents(state) {
@@ -358,6 +395,7 @@ function syncFromInputs(state) {
     }
     state.alarmTriggered = false;
     updateReadout(state);
+    syncCardBorderState(state);
 }
 
 function addSeconds(state, secsToAdd) {
@@ -388,6 +426,7 @@ function addSeconds(state, secsToAdd) {
         }
         updateReadout(state);
     }
+    syncCardBorderState(state);
     saveState();
 }
 
@@ -416,6 +455,7 @@ function startStation(state, isResumingFromRefresh = false) {
     }
 
     state.isRunning = true;
+    syncCardBorderState(state);
     saveState();
 
     state.intervalId = setInterval(() => {
@@ -443,10 +483,12 @@ function startStation(state, isResumingFromRefresh = false) {
             }
 
             updateReadout(state);
+            syncCardBorderState(state);
             saveState();
         } else {
             state.totalSeconds += 1;
             updateReadout(state);
+            syncCardBorderState(state);
             saveState();
         }
     }, 1000);
@@ -457,6 +499,7 @@ function pauseStation(state) {
     stopStationInterval(state);
     state.isRunning = false;
     setStatus(state, state.totalSeconds < 0 ? "Paused (Overtime)" : "Paused", state.totalSeconds < 0);
+    syncCardBorderState(state);
     recordHistory(state, state.totalSeconds < 0 ? "Paused (Overtime)" : "Paused", {
         includeRemainingOnPause: true
     });
@@ -482,6 +525,7 @@ function resetStation(state, shouldLogHistory = true) {
     state.alarmTriggered = false;
     setStatus(state, "Ready", false);
     syncFromInputs(state);
+    syncCardBorderState(state);
     saveState();
 }
 
@@ -515,13 +559,13 @@ function stopStationAlarm(state) {
     state.audio.loop = false;
     state.audio.pause();
     state.audio.currentTime = 0;
-    state.card.classList.remove("time-up");
+    syncCardBorderState(state);
 }
 
 function setStatus(state, text, isAlert) {
     state.elements.statusText.textContent = text;
     state.elements.statusText.classList.toggle("alert", isAlert);
-    state.card.classList.toggle("time-up", isAlert);
+    syncCardBorderState(state);
 }
 
 function updateReadout(state) {
@@ -535,7 +579,7 @@ function updateReadout(state) {
             : Math.max(0, state.totalSeconds);
     const cost = Math.round((billableSeconds / 3600) * rate);
 
-    state.elements.billDisplay.textContent = cost.toLocaleString();
+    state.elements.billDisplay.textContent = formatRupiah(cost);
 }
 
 function createDefaultStations() {
@@ -586,6 +630,7 @@ function initApp() {
                 ps4DefaultRateInput.value = saved.ps4DefaultRate ?? 7000;
                 alarmAutoStopInput.value = saved.alarmAutoStopSec ?? 10;
                 sessionHistory = Array.isArray(saved.sessionHistory) ? saved.sessionHistory : [];
+                incomeHistory = Array.isArray(saved.incomeHistory) ? saved.incomeHistory : [...sessionHistory];
 
                 saved.stations.forEach((st) => createStation(st.consoleType, st));
                 isInitializing = false;
@@ -613,7 +658,7 @@ function recordHistory(state, eventLabel, options = {}) {
             ? Math.max(0, state.initialCountdownSeconds)
             : Math.max(0, state.totalSeconds);
 
-    const bill = Math.round((setDurationSec / 3600) * rate).toLocaleString();
+    const bill = formatRupiah((setDurationSec / 3600) * rate);
     const baseDurationText = formatSecondsHMS(setDurationSec);
 
     const durationText =
@@ -626,17 +671,25 @@ function recordHistory(state, eventLabel, options = {}) {
             ? formatSignedHMS(state.totalSeconds)
             : "-";
 
-    sessionHistory.unshift({
-        loggedAt: new Date().toLocaleString(),
+    const now = new Date();
+    const entry = {
+        timestamp: now.getTime(),
+        loggedAt: now.toLocaleString(),
         stationName,
         eventLabel,
         duration: durationText,
         remaining: remainingText,
         bill
-    });
+    };
 
+    sessionHistory.unshift(entry);
     if (sessionHistory.length > 200) {
         sessionHistory.pop();
+    }
+
+    const lowerEvent = String(eventLabel || "").toLowerCase();
+    if (lowerEvent.includes("finished") || lowerEvent.includes("reset") || lowerEvent.includes("auto-reset")) {
+        incomeHistory.unshift(entry);
     }
 
     renderHistory();
@@ -654,7 +707,7 @@ function renderHistory() {
                 <td>${row.eventLabel}</td>
                 <td>${row.duration}</td>
                 <td>${row.remaining || "-"}</td>
-                <td>${row.bill}</td>
+                <td>${formatBillDisplay(row.bill)}</td>
             </tr>
         `
         )
