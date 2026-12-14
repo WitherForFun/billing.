@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Login — Daily Income Log</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="login.css">
+</head>
+<body>
+
+    <div class="login-wrap" id="loginCard">
+        <h2 id="loginTitle">Income Log Login</h2>
+        <p id="loginSubtitle">Enter your admin PIN or password to view the Daily Income Log.</p>
+
+        <form id="loginForm" autocomplete="off">
+            <div class="login-field">
+                <label for="pinInput" id="pinLabel">PIN / Password</label>
+                <input type="password" id="pinInput" placeholder="Enter PIN / Password" required>
+            </div>
+
+            <div class="login-field" id="confirmField" style="display: none; margin-top: 10px;">
+                <label for="confirmPinInput">Confirm PIN / Password</label>
+                <input type="password" id="confirmPinInput" placeholder="Re-enter PIN / Password">
+            </div>
+
+            <div class="login-error" id="loginError"></div>
+
+            <div class="login-actions">
+                <a href="/index.html" class="btn-reset">← Back</a>
+                <button type="submit" id="submitBtn" class="btn-ps4">Unlock Log</button>
+            </div>
+        </form>
+    </div>
+
+    <audio id="wrongPasswordAudio" src="/MP3/alert_failed.mp3" preload="auto"></audio>
+
+    <script src="login.js"></script>
+</body>
+</html>

@@ -1,4 +1,9 @@
 const STORAGE_KEY = "ps_rental_billing_state_v5";
+const IDLE_MINUTES_KEY = "ps_rental_income_idle_minutes_v1";
+const WARNING_SECONDS = 15;
+
+const idleMinutesInput = document.getElementById("idleMinutesInput");
+const lockLogBtn = document.getElementById("lockLogBtn");
 
 const todayIncomeEl = document.getElementById("todayIncome");
 const totalIncomeEl = document.getElementById("totalIncome");
@@ -9,6 +14,100 @@ const backupJsonBtn = document.getElementById("backupJsonBtn");
 const restoreJsonBtn = document.getElementById("restoreJsonBtn");
 const restoreJsonInput = document.getElementById("restoreJsonInput");
 const resetIncomeBtn = document.getElementById("resetIncomeBtn");
+
+let idleTimeoutId = null;
+let warningTimeoutId = null;
+let countdownIntervalId = null;
+let lockDeadline = null;
+let toastEl = null;
+
+function ensureToastElement() {
+    if (toastEl) return toastEl;
+    toastEl = document.createElement("div");
+    toastEl.id = "idleLockToast";
+    Object.assign(toastEl.style, {
+        position: "fixed",
+        right: "20px",
+        bottom: "20px",
+        zIndex: "9999",
+        background: "#151b2b",
+        color: "#f8fafc",
+        border: "1px solid #38bdf8",
+        borderLeft: "4px solid #f59e0b",
+        borderRadius: "8px",
+        padding: "12px 16px",
+        fontSize: "0.9rem",
+        fontWeight: "600",
+        boxShadow: "0 10px 25px rgba(0, 0, 0, 0.5)",
+        display: "none",
+        maxWidth: "320px"
+    });
+    document.body.appendChild(toastEl);
+    return toastEl;
+}
+
+function showIdleToast(message) {
+    const el = ensureToastElement();
+    el.textContent = message;
+    el.style.display = "block";
+}
+
+function hideIdleToast() {
+    if (toastEl) {
+        toastEl.style.display = "none";
+    }
+}
+
+function clearIdleTimers() {
+    clearTimeout(idleTimeoutId);
+    clearTimeout(warningTimeoutId);
+    clearInterval(countdownIntervalId);
+    idleTimeoutId = null;
+    warningTimeoutId = null;
+    countdownIntervalId = null;
+    lockDeadline = null;
+    hideIdleToast();
+}
+
+function lockIncomeLog() {
+    clearIdleTimers();
+    sessionStorage.removeItem("ps_rental_income_unlocked_v1");
+    window.location.replace("login.html");
+}
+
+function startCountdownToast() {
+    clearInterval(countdownIntervalId);
+    const updateToast = () => {
+        if (!lockDeadline) return;
+        const secLeft = Math.max(0, Math.ceil((lockDeadline - Date.now()) / 1000));
+        if (secLeft <= 0) {
+            lockIncomeLog();
+            return;
+        }
+        showIdleToast(`Idle timeout: locking log in ${secLeft}s... Move or click to stay.`);
+    };
+    updateToast();
+    countdownIntervalId = setInterval(updateToast, 1000);
+}
+
+function resetIdleTimer() {
+    clearIdleTimers();
+    const rawMinutes = idleMinutesInput ? idleMinutesInput.value : localStorage.getItem(IDLE_MINUTES_KEY);
+    const minutes = Math.max(0, parseFloat(rawMinutes) || 0);
+    if (minutes <= 0) return;
+
+    const totalMs = Math.round(minutes * 60 * 1000);
+    const warnMs = Math.min(WARNING_SECONDS * 1000, totalMs);
+    lockDeadline = Date.now() + totalMs;
+
+    if (totalMs > warnMs) {
+        warningTimeoutId = setTimeout(startCountdownToast, totalMs - warnMs);
+    } else {
+        startCountdownToast();
+    }
+
+    idleTimeoutId = setTimeout(lockIncomeLog, totalMs);
+}
 
 function parseBillNumber(billValue) {
     if (typeof billValue === "number") return Number.isFinite(billValue) ? billValue : 0;
@@ -276,4 +375,32 @@ if (resetIncomeBtn) {
     });
 }
 
+if (lockLogBtn) {
+    lockLogBtn.addEventListener("click", lockIncomeLog);
+}
+
+const savedMinutes = localStorage.getItem(IDLE_MINUTES_KEY);
+if (idleMinutesInput && savedMinutes !== null && !Number.isNaN(parseFloat(savedMinutes))) {
+    idleMinutesInput.value = savedMinutes;
+}
+
+if (idleMinutesInput) {
+    idleMinutesInput.addEventListener("input", () => {
+        const cleaned = Math.max(0, parseFloat(idleMinutesInput.value) || 0);
+        localStorage.setItem(IDLE_MINUTES_KEY, String(cleaned));
+        resetIdleTimer();
+    });
+}
+
+["mousemove", "mousedown", "keydown", "touchstart", "scroll", "click"].forEach((evt) => {
+    window.addEventListener(evt, resetIdleTimer, { passive: true });
+});
+
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+        resetIdleTimer();
+    }
+});
+
 renderIncomeLog();
+resetIdleTimer();

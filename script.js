@@ -1,5 +1,5 @@
 const STORAGE_KEY = "ps_rental_billing_state_v5";
-const AUTO_RESET_NEGATIVE_SECONDS = -12;
+const AUTO_RESET_NEGATIVE_SECONDS = -25;
 
 const stationsGrid = document.getElementById("stationsGrid");
 const ps3DefaultRateInput = document.getElementById("ps3DefaultRate");
@@ -535,7 +535,7 @@ function finishStation(state, isAutoReset = false) {
 
     if (hadActivity) {
         const label = isAutoReset
-            ? "Auto-Reset (-12s)"
+            ? "Auto-Reset (-25s)"
             : state.totalSeconds < 0
             ? "Finished (With Overtime)"
             : "Finished";

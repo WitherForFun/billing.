@@ -4,6 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Daily Income Log — PS Rental Billing</title>
+    <script>
+        if (sessionStorage.getItem("ps_rental_income_unlocked_v1") !== "true") {
+            window.location.replace("login.html");
+        }
+    </script>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,6 +16,11 @@
     <header class="topbar">
         <h1>Daily Income Log</h1>
         <div class="global-controls">
+            <div style="display: flex; align-items: center; gap: 6px;">
+                <label for="idleMinutesInput" style="margin: 0;">Auto-Lock (min):</label>
+                <input type="number" id="idleMinutesInput" min="0" step="1" value="3" title="0 = Off" style="width: 68px; padding: 6px 8px;">
+                <button type="button" id="lockLogBtn" class="btn-reset">Lock Log</button>
+            </div>
             <a href="/index.html" class="nav-link">← Back to Stations</a>
             <button type="button" id="exportCsvBtn" class="btn-ps4">Export CSV</button>
             <button type="button" id="backupJsonBtn" class="btn-ps3">Backup JSON</button>
