@@ -46,11 +46,7 @@ function getTodayKey() {
 
 function isFinalSessionEvent(eventLabel) {
     const label = String(eventLabel || "").toLowerCase();
-    return (
-        label.includes("finished") ||
-        label.includes("reset") ||
-        label.includes("auto-reset")
-    );
+    return label.includes("finished") || label.includes("auto-reset");
 }
 
 function getStoredIncomeRecords() {

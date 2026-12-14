@@ -291,12 +291,18 @@ button:active {
     color: #ffffff;
 }
 
+.btn-finish {
+    background-color: #10b981;
+    color: #06281e;
+}
+
 .btn-reset {
     background-color: #334155;
     color: #e2e8f0;
 }
 
 .btn-stop-alarm {
+    grid-column: span 2;
     background-color: #dc2626;
     color: #ffffff;
 }

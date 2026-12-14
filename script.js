@@ -217,6 +217,7 @@ function createStation(consoleType = "PS3", savedData = null, customName = null)
         <div class="actions-grid">
             <button type="button" class="btn-start">Start</button>
             <button type="button" class="btn-pause">Pause</button>
+            <button type="button" class="btn-finish">Finish</button>
             <button type="button" class="btn-reset">Reset</button>
             <button type="button" class="btn-stop-alarm">Stop Alarm</button>
         </div>
@@ -275,7 +276,7 @@ function restoreStationProgress(state, savedData) {
             if (state.totalSeconds <= AUTO_RESET_NEGATIVE_SECONDS) {
                 state.totalSeconds = AUTO_RESET_NEGATIVE_SECONDS;
                 updateReadout(state);
-                resetStation(state, false);
+                finishStation(state, true);
                 return;
             }
 
@@ -366,6 +367,7 @@ function bindStationEvents(state) {
 
     card.querySelector(".btn-start").addEventListener("click", () => startStation(state));
     card.querySelector(".btn-pause").addEventListener("click", () => pauseStation(state));
+    card.querySelector(".btn-finish").addEventListener("click", () => finishStation(state, false));
     card.querySelector(".btn-reset").addEventListener("click", () => resetStation(state, true));
     card.querySelector(".btn-stop-alarm").addEventListener("click", () => stopStationAlarm(state));
 
@@ -464,8 +466,7 @@ function startStation(state, isResumingFromRefresh = false) {
 
             if (state.totalSeconds <= AUTO_RESET_NEGATIVE_SECONDS) {
                 updateReadout(state);
-                recordHistory(state, "Auto-Reset (-12s)");
-                resetStation(state, false);
+                finishStation(state, true);
                 return;
             }
 
@@ -506,18 +507,18 @@ function pauseStation(state) {
     saveState();
 }
 
-function resetStation(state, shouldLogHistory = true) {
-    const hadActivity =
+function hasActiveSessionProgress(state) {
+    return (
         state.isRunning ||
         state.isTimeUp ||
         state.totalSeconds < 0 ||
-        (state.elements.modeSelect.value === "countdown" && state.totalSeconds !== state.initialCountdownSeconds) ||
-        (state.elements.modeSelect.value === "open" && state.totalSeconds > 0);
+        (state.elements.modeSelect.value === "countdown" &&
+            state.totalSeconds !== state.initialCountdownSeconds) ||
+        (state.elements.modeSelect.value === "open" && state.totalSeconds > 0)
+    );
+}
 
-    if (shouldLogHistory && hadActivity) {
-        recordHistory(state, state.totalSeconds < 0 ? "Finished (With Overtime)" : "Finished / Reset");
-    }
-
+function clearStationToReady(state) {
     stopStationInterval(state);
     stopStationAlarm(state);
     state.isRunning = false;
@@ -527,6 +528,31 @@ function resetStation(state, shouldLogHistory = true) {
     syncFromInputs(state);
     syncCardBorderState(state);
     saveState();
+}
+
+function finishStation(state, isAutoReset = false) {
+    const hadActivity = hasActiveSessionProgress(state);
+
+    if (hadActivity) {
+        const label = isAutoReset
+            ? "Auto-Reset (-12s)"
+            : state.totalSeconds < 0
+            ? "Finished (With Overtime)"
+            : "Finished";
+        recordHistory(state, label, { countTowardIncome: true });
+    }
+
+    clearStationToReady(state);
+}
+
+function resetStation(state, shouldLogHistory = true) {
+    const hadActivity = hasActiveSessionProgress(state);
+
+    if (shouldLogHistory && hadActivity) {
+        recordHistory(state, "Reset (Cancelled)", { countTowardIncome: false });
+    }
+
+    clearStationToReady(state);
 }
 
 function stopStationInterval(state) {
@@ -630,7 +656,7 @@ function initApp() {
                 ps4DefaultRateInput.value = saved.ps4DefaultRate ?? 7000;
                 alarmAutoStopInput.value = saved.alarmAutoStopSec ?? 10;
                 sessionHistory = Array.isArray(saved.sessionHistory) ? saved.sessionHistory : [];
-                incomeHistory = Array.isArray(saved.incomeHistory) ? saved.incomeHistory : [...sessionHistory];
+                incomeHistory = Array.isArray(saved.incomeHistory) ? saved.incomeHistory : [];
 
                 saved.stations.forEach((st) => createStation(st.consoleType, st));
                 isInitializing = false;
@@ -687,8 +713,7 @@ function recordHistory(state, eventLabel, options = {}) {
         sessionHistory.pop();
     }
 
-    const lowerEvent = String(eventLabel || "").toLowerCase();
-    if (lowerEvent.includes("finished") || lowerEvent.includes("reset") || lowerEvent.includes("auto-reset")) {
+    if (options.countTowardIncome) {
         incomeHistory.unshift(entry);
     }
 
