@@ -5,9 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Daily Income Log — PS Rental Billing</title>
     <script>
-        if (sessionStorage.getItem("ps_rental_income_unlocked_v1") !== "true") {
-            window.location.replace("login.html");
-        }
+        (function () {
+            const unlocked = sessionStorage.getItem("ps_rental_income_unlocked_v1") === "true";
+            const deadline = parseInt(sessionStorage.getItem("ps_rental_income_idle_deadline_v1") || "0", 10);
+            if (!unlocked || (Number.isFinite(deadline) && deadline > 0 && Date.now() >= deadline)) {
+                sessionStorage.removeItem("ps_rental_income_unlocked_v1");
+                sessionStorage.removeItem("ps_rental_income_idle_deadline_v1");
+                window.location.replace("login.html");
+            }
+        })();
     </script>
     <link rel="stylesheet" href="style.css">
 </head>
