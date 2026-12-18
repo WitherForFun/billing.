@@ -5,6 +5,7 @@ const stationsGrid = document.getElementById("stationsGrid");
 const ps3DefaultRateInput = document.getElementById("ps3DefaultRate");
 const ps4DefaultRateInput = document.getElementById("ps4DefaultRate");
 const alarmAutoStopInput = document.getElementById("alarmAutoStopSec");
+const wakeLockToggle = document.getElementById("wakeLockToggle");
 const addPs3Btn = document.getElementById("addPs3Btn");
 const addPs4Btn = document.getElementById("addPs4Btn");
 const alarmTemplateSrc = document.getElementById("alarmTemplate").getAttribute("src");
@@ -35,6 +36,12 @@ let sessionHistory = [];
 let incomeHistory = [];
 let stationWakeLock = null;
 let wakeLockErrorText = "";
+let wakeLockEnabled = true;
+
+function isWakeLockEnabled() {
+    if (wakeLockToggle) return Boolean(wakeLockToggle.checked);
+    return Boolean(wakeLockEnabled);
+}
 
 function hasAnyRunningStation() {
     for (const state of stations.values()) {
@@ -49,7 +56,7 @@ async function syncStationWakeLock() {
         return;
     }
 
-    const shouldKeepAwake = hasAnyRunningStation() && !document.hidden;
+    const shouldKeepAwake = isWakeLockEnabled() && hasAnyRunningStation() && !document.hidden;
 
     if (!shouldKeepAwake) {
         if (stationWakeLock) {
@@ -183,6 +190,7 @@ function saveState() {
         ps3DefaultRate: parseFloat(ps3DefaultRateInput.value) || 5000,
         ps4DefaultRate: parseFloat(ps4DefaultRateInput.value) || 7000,
         alarmAutoStopSec: parseInt(alarmAutoStopInput.value, 10) || 10,
+        wakeLockEnabled: isWakeLockEnabled(),
         stations: stationList,
         sessionHistory,
         incomeHistory
@@ -739,8 +747,13 @@ ps3DefaultRateInput.addEventListener("input", saveState);
 ps4DefaultRateInput.addEventListener("input", saveState);
 alarmAutoStopInput.addEventListener("input", saveState);
 
-addPs3Btn.addEventListener("click", () => createStation("PS3"));
-addPs4Btn.addEventListener("click", () => createStation("PS4"));
+if (wakeLockToggle) {
+    wakeLockToggle.addEventListener("change", () => {
+        wakeLockEnabled = wakeLockToggle.checked;
+        saveState();
+        syncStationWakeLock();
+    });
+}
 
 function initApp() {
     localStorage.removeItem("ps_rental_billing_state_v1");
@@ -760,6 +773,10 @@ function initApp() {
                 ps3DefaultRateInput.value = saved.ps3DefaultRate ?? 5000;
                 ps4DefaultRateInput.value = saved.ps4DefaultRate ?? 7000;
                 alarmAutoStopInput.value = saved.alarmAutoStopSec ?? 10;
+                wakeLockEnabled = saved.wakeLockEnabled ?? true;
+                if (wakeLockToggle) {
+                    wakeLockToggle.checked = wakeLockEnabled;
+                }
                 sessionHistory = Array.isArray(saved.sessionHistory) ? saved.sessionHistory : [];
                 incomeHistory = Array.isArray(saved.incomeHistory) ? saved.incomeHistory : [];
 
@@ -775,6 +792,9 @@ function initApp() {
         }
     }
 
+    if (wakeLockToggle) {
+        wakeLockToggle.checked = wakeLockEnabled;
+    }
     createDefaultStations();
     renderHistory();
     syncStationWakeLock();
@@ -859,7 +879,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 document.addEventListener("pointerdown", () => {
-    if (hasAnyRunningStation() && (!stationWakeLock || stationWakeLock.released)) {
+    if (isWakeLockEnabled() && hasAnyRunningStation() && (!stationWakeLock || stationWakeLock.released)) {
         syncStationWakeLock();
     }
 }, { passive: true });
@@ -872,4 +892,12 @@ if ("serviceWorker" in navigator) {
     });
 }
 
+addPs3Btn.addEventListener("click", () => createStation("PS3"));
+addPs4Btn.addEventListener("click", () => createStation("PS4"));
+
 initApp();
+
+// ### Verification
+// 1. Reload `index.html` and confirm the **Wake Lock** checkbox appears next to **Auto-Stop (sec)** and is checked by default[cite: 7, 8].
+// 2. Uncheck **Wake Lock**, refresh the page, and confirm it stays unchecked (`wakeLockEnabled` persisted in `ps_rental_billing_state_v5`)[cite: 7, 8].
+// 3. Re-check **Wake Lock**, start a station, and verify `pointerdown` / `visibilitychange` still call `syncStationWakeLock()` when a timer is running[cite: 7, 8].
