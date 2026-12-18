@@ -34,6 +34,7 @@ let isInitializing = false;
 let sessionHistory = [];
 let incomeHistory = [];
 let stationWakeLock = null;
+let wakeLockErrorText = "";
 
 function hasAnyRunningStation() {
     for (const state of stations.values()) {
@@ -43,7 +44,10 @@ function hasAnyRunningStation() {
 }
 
 async function syncStationWakeLock() {
-    if (!("wakeLock" in navigator)) return;
+    if (!("wakeLock" in navigator)) {
+        wakeLockErrorText = "unsupported";
+        return;
+    }
 
     const shouldKeepAwake = hasAnyRunningStation() && !document.hidden;
 
@@ -60,10 +64,12 @@ async function syncStationWakeLock() {
     try {
         if (stationWakeLock && !stationWakeLock.released) return;
         stationWakeLock = await navigator.wakeLock.request("screen");
+        wakeLockErrorText = "";
         stationWakeLock.addEventListener("release", () => {
             stationWakeLock = null;
         });
     } catch (err) {
+        wakeLockErrorText = `${err.name}: ${err.message}`;
         console.warn("Station wake lock unavailable:", err);
     }
 }
@@ -851,6 +857,12 @@ if (clearHistoryBtn) {
 document.addEventListener("visibilitychange", () => {
     syncStationWakeLock();
 });
+
+document.addEventListener("pointerdown", () => {
+    if (hasAnyRunningStation() && (!stationWakeLock || stationWakeLock.released)) {
+        syncStationWakeLock();
+    }
+}, { passive: true });
 
 if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
