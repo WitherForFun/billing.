@@ -19,6 +19,40 @@ let ps4Count = 0;
 let isInitializing = false;
 let sessionHistory = [];
 let incomeHistory = [];
+let stationWakeLock = null;
+
+function hasAnyRunningStation() {
+    for (const state of stations.values()) {
+        if (state.isRunning) return true;
+    }
+    return false;
+}
+
+async function syncStationWakeLock() {
+    if (!("wakeLock" in navigator)) return;
+
+    const shouldKeepAwake = hasAnyRunningStation() && !document.hidden;
+
+    if (!shouldKeepAwake) {
+        if (stationWakeLock) {
+            try {
+                await stationWakeLock.release();
+            } catch (_) {}
+            stationWakeLock = null;
+        }
+        return;
+    }
+
+    try {
+        if (stationWakeLock && !stationWakeLock.released) return;
+        stationWakeLock = await navigator.wakeLock.request("screen");
+        stationWakeLock.addEventListener("release", () => {
+            stationWakeLock = null;
+        });
+    } catch (err) {
+        console.warn("Station wake lock unavailable:", err);
+    }
+}
 
 function getDefaultRateForConsole(consoleType) {
     if (consoleType === "PS4") {
@@ -380,6 +414,7 @@ function bindStationEvents(state) {
         card.remove();
         stations.delete(state.id);
         saveState();
+        syncStationWakeLock();
     });
 }
 
@@ -459,6 +494,7 @@ function startStation(state, isResumingFromRefresh = false) {
     state.isRunning = true;
     syncCardBorderState(state);
     saveState();
+    syncStationWakeLock();
 
     state.intervalId = setInterval(() => {
         if (mode === "countdown") {
@@ -505,6 +541,7 @@ function pauseStation(state) {
         includeRemainingOnPause: true
     });
     saveState();
+    syncStationWakeLock();
 }
 
 function hasActiveSessionProgress(state) {
@@ -528,6 +565,7 @@ function clearStationToReady(state) {
     syncFromInputs(state);
     syncCardBorderState(state);
     saveState();
+    syncStationWakeLock();
 }
 
 function finishStation(state, isAutoReset = false) {
@@ -662,6 +700,7 @@ function initApp() {
                 isInitializing = false;
                 renderHistory();
                 saveState();
+                syncStationWakeLock();
                 return;
             }
         } catch (e) {
@@ -671,6 +710,7 @@ function initApp() {
 
     createDefaultStations();
     renderHistory();
+    syncStationWakeLock();
 }
 
 function recordHistory(state, eventLabel, options = {}) {
@@ -746,6 +786,10 @@ if (clearHistoryBtn) {
         saveState();
     });
 }
+
+document.addEventListener("visibilitychange", () => {
+    syncStationWakeLock();
+});
 
 if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {

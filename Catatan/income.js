@@ -1,5 +1,7 @@
 const STORAGE_KEY = "ps_rental_billing_state_v5";
 const IDLE_MINUTES_KEY = "ps_rental_income_idle_minutes_v1";
+const IDLE_DEADLINE_KEY = "ps_rental_income_idle_deadline_v1";
+const AUTH_SESSION_KEY = "ps_rental_income_unlocked_v1";
 const WARNING_SECONDS = 15;
 
 const idleMinutesInput = document.getElementById("idleMinutesInput");
@@ -20,6 +22,7 @@ let warningTimeoutId = null;
 let countdownIntervalId = null;
 let lockDeadline = null;
 let toastEl = null;
+let wakeLockSentinel = null;
 
 function ensureToastElement() {
     if (toastEl) return toastEl;
@@ -58,6 +61,36 @@ function hideIdleToast() {
     }
 }
 
+async function requestScreenWakeLock() {
+    if (!("wakeLock" in navigator) || document.hidden) return;
+    try {
+        if (wakeLockSentinel && !wakeLockSentinel.released) return;
+        wakeLockSentinel = await navigator.wakeLock.request("screen");
+        wakeLockSentinel.addEventListener("release", () => {
+            wakeLockSentinel = null;
+        });
+    } catch (err) {
+        console.warn("Wake lock unavailable:", err);
+    }
+}
+
+async function releaseScreenWakeLock() {
+    if (!wakeLockSentinel) return;
+    try {
+        await wakeLockSentinel.release();
+    } catch (err) {
+        console.warn("Wake lock release failed:", err);
+    } finally {
+        wakeLockSentinel = null;
+    }
+}
+
+function getSavedDeadline() {
+    const raw = sessionStorage.getItem(IDLE_DEADLINE_KEY);
+    const num = raw ? parseInt(raw, 10) : 0;
+    return Number.isFinite(num) && num > 0 ? num : null;
+}
+
 function clearIdleTimers() {
     clearTimeout(idleTimeoutId);
     clearTimeout(warningTimeoutId);
@@ -71,8 +104,19 @@ function clearIdleTimers() {
 
 function lockIncomeLog() {
     clearIdleTimers();
-    sessionStorage.removeItem("ps_rental_income_unlocked_v1");
+    releaseScreenWakeLock();
+    sessionStorage.removeItem(IDLE_DEADLINE_KEY);
+    sessionStorage.removeItem(AUTH_SESSION_KEY);
     window.location.replace("login.html");
+}
+
+function checkExpiredDeadline() {
+    const deadline = getSavedDeadline();
+    if (deadline && Date.now() >= deadline) {
+        lockIncomeLog();
+        return true;
+    }
+    return false;
 }
 
 function startCountdownToast() {
@@ -90,23 +134,56 @@ function startCountdownToast() {
     countdownIntervalId = setInterval(updateToast, 1000);
 }
 
-function resetIdleTimer() {
-    clearIdleTimers();
-    const rawMinutes = idleMinutesInput ? idleMinutesInput.value : localStorage.getItem(IDLE_MINUTES_KEY);
-    const minutes = Math.max(0, parseFloat(rawMinutes) || 0);
-    if (minutes <= 0) return;
+function armTimersFromDeadline(deadline) {
+    clearTimeout(idleTimeoutId);
+    clearTimeout(warningTimeoutId);
+    clearInterval(countdownIntervalId);
+    hideIdleToast();
 
-    const totalMs = Math.round(minutes * 60 * 1000);
-    const warnMs = Math.min(WARNING_SECONDS * 1000, totalMs);
-    lockDeadline = Date.now() + totalMs;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+        lockIncomeLog();
+        return;
+    }
 
-    if (totalMs > warnMs) {
-        warningTimeoutId = setTimeout(startCountdownToast, totalMs - warnMs);
+    lockDeadline = deadline;
+    const warnMs = WARNING_SECONDS * 1000;
+
+    if (remainingMs > warnMs) {
+        warningTimeoutId = setTimeout(startCountdownToast, remainingMs - warnMs);
     } else {
         startCountdownToast();
     }
 
-    idleTimeoutId = setTimeout(lockIncomeLog, totalMs);
+    idleTimeoutId = setTimeout(lockIncomeLog, remainingMs);
+}
+
+function resetIdleTimer(forceNewDeadline = true) {
+    const rawMinutes = idleMinutesInput
+        ? idleMinutesInput.value
+        : localStorage.getItem(IDLE_MINUTES_KEY);
+    const minutes = Math.max(0, parseFloat(rawMinutes) || 0);
+
+    if (minutes <= 0) {
+        sessionStorage.removeItem(IDLE_DEADLINE_KEY);
+        clearIdleTimers();
+        releaseScreenWakeLock();
+        return;
+    }
+
+    requestScreenWakeLock();
+
+    if (!forceNewDeadline) {
+        const existingDeadline = getSavedDeadline();
+        if (existingDeadline) {
+            armTimersFromDeadline(existingDeadline);
+            return;
+        }
+    }
+
+    const nextDeadline = Date.now() + Math.round(minutes * 60 * 1000);
+    sessionStorage.setItem(IDLE_DEADLINE_KEY, String(nextDeadline));
+    armTimersFromDeadline(nextDeadline);
 }
 
 function parseBillNumber(billValue) {
@@ -388,19 +465,33 @@ if (idleMinutesInput) {
     idleMinutesInput.addEventListener("input", () => {
         const cleaned = Math.max(0, parseFloat(idleMinutesInput.value) || 0);
         localStorage.setItem(IDLE_MINUTES_KEY, String(cleaned));
-        resetIdleTimer();
+        resetIdleTimer(true);
     });
 }
 
 ["mousemove", "mousedown", "keydown", "touchstart", "scroll", "click"].forEach((evt) => {
-    window.addEventListener(evt, resetIdleTimer, { passive: true });
+    window.addEventListener(
+        evt,
+        () => {
+            if (!document.hidden) {
+                resetIdleTimer(true);
+            }
+        },
+        { passive: true }
+    );
 });
 
-document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
-        resetIdleTimer();
-    }
+["visibilitychange", "pageshow", "focus"].forEach((evt) => {
+    window.addEventListener(evt, () => {
+        if (evt === "visibilitychange" && document.hidden) return;
+        if (!checkExpiredDeadline()) {
+            resetIdleTimer(false);
+            requestScreenWakeLock();
+        }
+    });
 });
 
 renderIncomeLog();
-resetIdleTimer();
+if (!checkExpiredDeadline()) {
+    resetIdleTimer(false);
+}
