@@ -9,6 +9,20 @@ const addPs3Btn = document.getElementById("addPs3Btn");
 const addPs4Btn = document.getElementById("addPs4Btn");
 const alarmTemplateSrc = document.getElementById("alarmTemplate").getAttribute("src");
 
+const AUDIO_PRESETS = [
+    { value: alarmTemplateSrc, label: "Default Alarm" },
+    { value: "/MP3/PS4 TV1.mp3", label: "PS4 #1 — Waktu Habis" },
+    { value: "/MP3/PS4 TV2.mp3", label: "PS4 #2 — Waktu Habis" },
+    { value: "/MP3/PS3 TV3.mp3", label: "PS3 #3 — Waktu Habis" },
+    { value: "/MP3/PS3 TV4.mp3", label: "PS3 #4 — Waktu Habis" },
+    { value: "/MP3/PS3 TV5.mp3", label: "PS3 #5 — Waktu Habis" },
+    { value: "/MP3/PS3 TV6.mp3", label: "PS3 #6 — Waktu Habis" },
+    { value: "/MP3/PS3 TV7.mp3", label: "PS3 #7 — Waktu Habis" },
+    { value: "/MP3/PS3 TV8.mp3", label: "PS3 #8 — Waktu Habis" },
+    { value: "/MP3/PS3 TV9.mp3", label: "PS3 #9 — Waktu Habis" },
+    { value: "/MP3/PS3 TV10.mp3", label: "PS3 #10 — Waktu Habis" }
+];
+
 const historyBody = document.getElementById("historyBody");
 const clearHistoryBtn = document.getElementById("clearHistoryBtn");
 
@@ -59,6 +73,27 @@ function getDefaultRateForConsole(consoleType) {
         return parseFloat(ps4DefaultRateInput.value) || 0;
     }
     return parseFloat(ps3DefaultRateInput.value) || 0;
+}
+
+function buildAlarmSelectHtml(selectedSrc) {
+    const knownValues = new Set(AUDIO_PRESETS.map((p) => p.value));
+    const options = AUDIO_PRESETS.map(
+        (preset) =>
+            `<option value="${preset.value}" ${preset.value === selectedSrc ? "selected" : ""}>${preset.label}</option>`
+    );
+
+    if (selectedSrc && !knownValues.has(selectedSrc)) {
+        options.unshift(`<option value="${selectedSrc}" selected>Custom (${selectedSrc})</option>`);
+    }
+
+    return `
+        <div class="field-row">
+            <label>Timeout Audio:</label>
+            <select class="alarm-select">
+                ${options.join("")}
+            </select>
+        </div>
+    `;
 }
 
 function formatSignedHMS(sec) {
@@ -122,6 +157,7 @@ function saveState() {
             name: state.elements.nameInput.value,
             rate: parseFloat(state.elements.rateInput.value) || 0,
             mode: state.elements.modeSelect.value,
+            alarmSrc: state.alarmSrc || alarmTemplateSrc,
             hrs: parseInt(state.elements.hrsInput.value, 10) || 0,
             mins: parseInt(state.elements.minsInput.value, 10) || 0,
             secs: parseInt(state.elements.secsInput.value, 10) || 0,
@@ -176,7 +212,8 @@ function createStation(consoleType = "PS3", savedData = null, customName = null)
         initialRate = getDefaultRateForConsole(normalizedType);
     }
 
-    const audio = new Audio(alarmTemplateSrc);
+    const initialAlarmSrc = savedData && savedData.alarmSrc ? savedData.alarmSrc : alarmTemplateSrc;
+    const audio = new Audio(initialAlarmSrc);
     audio.preload = "auto";
     audio.loop = true;
 
@@ -217,6 +254,8 @@ function createStation(consoleType = "PS3", savedData = null, customName = null)
             </select>
         </div>
 
+        ${buildAlarmSelectHtml(initialAlarmSrc)}
+
         <div class="duration-box" style="display: ${initialMode === "countdown" ? "flex" : "none"};">
             <div class="duration-inputs">
                 <label>Hrs:</label>
@@ -227,7 +266,7 @@ function createStation(consoleType = "PS3", savedData = null, customName = null)
                 <input type="number" class="secs-input" value="${initialSecs}" min="0" max="59">
             </div>
             <div class="quick-add">
-                <button type="button" class="add-10s">+10s</button>
+                <button type="button" class="sub-1h">-1h</button>
                 <button type="button" class="add-30m">+30m</button>
                 <button type="button" class="add-1h">+1h</button>
             </div>
@@ -261,6 +300,7 @@ function createStation(consoleType = "PS3", savedData = null, customName = null)
         id,
         card,
         audio,
+        alarmSrc: initialAlarmSrc,
         intervalId: null,
         alarmTimeoutId: null,
         totalSeconds: savedData ? savedData.totalSeconds : 3600,
@@ -274,6 +314,7 @@ function createStation(consoleType = "PS3", savedData = null, customName = null)
             consoleSelect: card.querySelector(".console-select"),
             rateInput: card.querySelector(".rate-input"),
             modeSelect: card.querySelector(".mode-select"),
+            alarmSelect: card.querySelector(".alarm-select"),
             durationBox: card.querySelector(".duration-box"),
             hrsInput: card.querySelector(".hrs-input"),
             minsInput: card.querySelector(".mins-input"),
@@ -381,6 +422,21 @@ function bindStationEvents(state) {
         resetStation(state, false);
     });
 
+    elements.alarmSelect.addEventListener("change", () => {
+        const nextSrc = elements.alarmSelect.value || alarmTemplateSrc;
+        const wasPlaying = !state.audio.paused;
+
+        stopStationAlarm(state);
+        state.alarmSrc = nextSrc;
+        state.audio.src = nextSrc;
+        state.audio.load();
+
+        if (wasPlaying) {
+            triggerStationAlarm(state);
+        }
+        saveState();
+    });
+
     const onDurationEdit = () => {
         if (!state.isRunning) syncFromInputs(state);
         saveState();
@@ -395,7 +451,7 @@ function bindStationEvents(state) {
         saveState();
     });
 
-    card.querySelector(".add-10s").addEventListener("click", () => addSeconds(state, 10));
+    card.querySelector(".sub-1h").addEventListener("click", () => addSeconds(state, -60 * 60));
     card.querySelector(".add-30m").addEventListener("click", () => addSeconds(state, 30 * 60));
     card.querySelector(".add-1h").addEventListener("click", () => addSeconds(state, 60 * 60));
 
@@ -449,8 +505,8 @@ function addSeconds(state, secsToAdd) {
         state.elements.secsInput.value = combinedSecs % 60;
         syncFromInputs(state);
     } else {
-        state.totalSeconds += secsToAdd;
-        state.initialCountdownSeconds += secsToAdd;
+        state.totalSeconds = Math.max(0, state.totalSeconds + secsToAdd);
+        state.initialCountdownSeconds = Math.max(0, state.initialCountdownSeconds + secsToAdd);
         if (state.totalSeconds > 0) {
             state.isTimeUp = false;
             state.alarmTriggered = false;
@@ -604,6 +660,11 @@ function triggerStationAlarm(state) {
     if (state.alarmTimeoutId !== null) {
         clearTimeout(state.alarmTimeoutId);
         state.alarmTimeoutId = null;
+    }
+
+    const desiredSrc = state.alarmSrc || alarmTemplateSrc;
+    if (desiredSrc && state.audio.getAttribute("src") !== desiredSrc && state.audio.src !== desiredSrc) {
+        state.audio.src = desiredSrc;
     }
 
     state.audio.loop = true;
